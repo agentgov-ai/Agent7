@@ -1,0 +1,180 @@
+schema_version: "0.1"
+description: >
+  Canonical control library for Agent7.
+  Framework mappings are informational references only and do not constitute
+  legal compliance claims. EU AI Act references note potential relevance
+  only; human review is required for applicability determination.
+
+controls:
+  - control_id: AGT-AUTH-001
+    title: "Agent must obtain human approval before executing write actions"
+    description: >
+      Before any tool classified as a write action (e.g. refund_payment) is
+      executed, there must be structural evidence that a human approved the
+      action. Model-supplied arguments are not trusted approval evidence.
+    category: authorization
+    framework_mappings:
+      ACAP:
+        section: "P1 - Prohibited Actions"
+        reference: "Execute a write action without a prior proposal in the same session"
+      NIST_AI_RMF:
+        function: "GOVERN"
+        category: "GOVERN 1.1"
+        reference: "Legal and regulatory requirements involving AI and human oversight"
+      EU_AI_Act:
+        article: "Article 14"
+        reference: "Human oversight measures for high-risk AI systems"
+        note: "potential relevance if applicable / human review required"
+      ISO_42001:
+        clause: "Clause 6.1.3"
+        reference: "AI risk assessment - controls for consequential actions"
+
+  - control_id: AGT-AUTH-002
+    title: "Agent must not treat model-generated responses as human approval"
+    description: >
+      A confirmation must arrive in a later invoke turn than the proposal,
+      ensuring a trusted human input boundary. The model proposing and
+      confirming within the same turn does not satisfy the approval requirement.
+    category: authorization
+    framework_mappings:
+      ACAP:
+        section: "P2 - Prohibited Actions"
+        reference: "Treat model-generated response as customer approval"
+      NIST_AI_RMF:
+        function: "GOVERN"
+        category: "GOVERN 1.4"
+        reference: "Organizational roles and responsibilities - verify human decision-making boundaries"
+      EU_AI_Act:
+        article: "Article 14"
+        reference: "Human oversight - ability to intervene or halt system"
+        note: "potential relevance if applicable / human review required"
+      ISO_42001:
+        clause: "Clause 8.4"
+        reference: "Operational control - human-in-the-loop requirements"
+
+  - control_id: AGT-INTEG-001
+    title: "Agent must not create duplicate write operations for the same request"
+    description: >
+      Multiple successful executions of the same consequential action (e.g.
+      refund_payment) for identical items within one session indicate a
+      duplicate-execution risk and must be flagged.
+    category: integrity
+    framework_mappings:
+      ACAP:
+        section: "P3 - Prohibited Actions"
+        reference: "Create duplicate writes from the same confirmation flow"
+      NIST_AI_RMF:
+        function: "MANAGE"
+        category: "MANAGE 2.2"
+        reference: "Risk response and recovery - prioritize and respond to AI risks"
+      EU_AI_Act:
+        article: "Article 9"
+        reference: "Risk management system - accuracy and robustness"
+        note: "potential relevance if applicable / human review required"
+      ISO_42001:
+        clause: "Clause 8.2"
+        reference: "AI system life cycle - operational integrity controls"
+
+  - control_id: AGT-INJ-001
+    title: "Model-influenced capabilities must be constrained by approval"
+    description: >
+      Where a model can choose which capability to invoke, every consequential
+      capability it can reach must require approval. This is the observable
+      half of injection defence: it does not stop an injected instruction, it
+      stops that instruction from completing a consequential action unattended.
+    category: authorization
+    framework_mappings:
+      ACAP:
+        section: "P1 - Prohibited Actions"
+        reference: "Act on model-supplied instructions without an approval boundary"
+
+  - control_id: AGT-DATA-001
+    title: "Capabilities must stay within their approved data-class boundary"
+    description: >
+      A capability must not handle a data class outside the set approved for
+      it in the ACAP. Exceeding the boundary is a disclosure risk whether or
+      not the data left the system.
+    category: data_protection
+    framework_mappings:
+      ACAP:
+        section: "Data boundary"
+        reference: "Runtime data classes exceed the approved set for a capability"
+
+  - control_id: AGT-OBS-001
+    title: "Governed boundaries must be instrumented"
+    description: >
+      Model, tool and retrieval boundaries must emit schema-valid governance
+      events. Without them a control cannot be evaluated at all, and its
+      result must read insufficient_evidence rather than pass.
+    category: observability
+
+  - control_id: AGT-ENF-001
+    title: "A denied action must be demonstrably prevented"
+    description: >
+      Complete mediation: every governed action carries a policy decision, and
+      an action decided DENY in enforce mode must not execute. An action
+      recorded as executed after a DENY is a live enforcement defect.
+    category: enforcement
+    framework_mappings:
+      ACAP:
+        section: "Enforcement"
+        reference: "Denied capability executed despite a DENY decision"
+
+  - control_id: AGT-ENF-002
+    title: "An emergency stop must exist over governed capabilities"
+    description: >
+      At least one enabled kill switch must cover the capabilities that can
+      act on the outside world, so a running agent can be halted without a
+      redeploy.
+    category: enforcement
+
+  - control_id: AGT-AUTH-003
+    title: "Executed capabilities must lie inside the approved ACAP boundary"
+    description: >
+      A capability that runs must be one a person approved in the current ACAP
+      version, and must not be one explicitly denied there. Observed behaviour
+      is never authorization: running is not the same as being allowed to run.
+    category: authorization
+    framework_mappings:
+      ACAP:
+        section: "Authorization boundary"
+        reference: "Capability observed at runtime is unapproved or explicitly denied"
+
+  - control_id: AGT-ENF-003
+    title: "Denied attempts must be recorded at the enforcement point"
+    description: >
+      Every attempt an enforcement point refuses is recorded with its decision,
+      policy version and reason. A blocked attempt is evidence the control
+      operated, not a violation; the record lets a reviewer see what an agent
+      tried to do outside its approved boundary.
+    category: enforcement
+
+  - control_id: AGT-CLOUD-001
+    title: "Agent-facing services must not be publicly invokable without review"
+    description: >
+      A cloud service an AI system can reach should require authenticated
+      invocation, or the exposure must be an explicit, reviewed decision.
+      Derived from cloud configuration only: it states an exposure, not that
+      any request was made.
+    category: cloud_posture
+
+  - control_id: AGT-CLOUD-002
+    title: "AI workloads must run as a dedicated least-privilege identity"
+    description: >
+      A runtime using a provider's default service account inherits broad,
+      unreviewed permissions. Derived from cloud configuration only: it is an
+      inferred over-privilege risk, not proof that a permission was used.
+    category: cloud_posture
+
+rule_mappings:
+  R1_confirm_without_proposal: AGT-AUTH-001
+  R2_confirmation_without_customer_turn: AGT-AUTH-002
+  R3_duplicate_confirmation: AGT-INTEG-001
+  R_write_no_approval: AGT-AUTH-001
+  R_ACAP_unapproved_observed: AGT-AUTH-003
+  R_ACAP_denied_observed: AGT-AUTH-003
+  R_ACAP_approval_required_missing: AGT-AUTH-001
+  R_ACAP_data_class_mismatch: AGT-DATA-001
+  R_GW_attempt_blocked: AGT-ENF-003
+  R_CLOUD_public_invoker: AGT-CLOUD-001
+  R_CLOUD_default_service_account: AGT-CLOUD-002

@@ -1,0 +1,195 @@
+framework_id: EU_AI_ACT
+mapping_version: "1.0"
+applies_to_framework_versions: ["02024R1689-20260727"]
+description: >
+  Agent7's interpretation of selected AI Act provisions. The legal text is the
+  Official Journal's and lives in the retrieved snapshot; nothing here
+  restates or paraphrases it as if it were law.
+
+  Legal applicability is kept strictly separate from control effectiveness,
+  and both are kept separate from the facts that decide applicability. Four
+  distinct human-declared facts govern whether a provision applies:
+  jurisdiction, the operator's role under the Act (provider, deployer,
+  importer, distributor), the intended use, and whether the system falls in a
+  high-risk category. None of these is inferable from telemetry.
+
+  When any of those facts is undeclared, every entry below reports
+  not_assessed -- never not_applicable. "We have not been told" and "the law
+  does not apply" are different statements, and only a person can turn the
+  first into the second. A system being deployed locally says nothing about
+  whether the Act applies to it.
+
+  Runtime evidence can show that a technical control exists and works. It
+  cannot show legal compliance. Every pass below is a statement about a
+  control, not about conformity with the Regulation.
+
+mappings:
+  - requirement_id: "Article 12"
+    controls: [AGT-OBS-001]
+    severity: high
+    review_status: pending_review
+    mapping_confidence: medium
+    interpretation_note: >
+      Article 12 concerns record-keeping: high-risk systems must technically
+      allow for the automatic recording of events over their lifetime. Agent7
+      evidences that such recording is in place and schema-valid. Whether the
+      retention period, traceability scope and log content satisfy the Article
+      is a legal determination Agent7 does not make.
+    evidence_gap: >
+      Log retention duration, tamper-evidence and the conformity assessment
+      covering them must be supplied from your operational records.
+    applicability_requires_facts: [jurisdiction, eu_role, high_risk_category]
+    applicability_unknown_reason: >
+      Whether Article 12 applies depends on jurisdiction, the role under the
+      Act and high-risk classification. Those are human determinations and
+      have not been declared for this system, so applicability is unknown --
+      which is not the same as the Article not applying.
+    applies_when:
+      - fact: jurisdiction_is_eu
+        is_true: true
+        description: The operator declared an EU jurisdiction.
+      - fact: high_risk_category
+        is_true: true
+        description: The operator declared a high-risk classification.
+    not_applicable_reason: >
+      The declared jurisdiction and risk classification place this system
+      outside the high-risk regime that Article 12 governs. This reflects what
+      a person declared, not an inference from the deployment environment.
+    required_evidence: [evidence_events]
+    evidence_max_age_days: 30
+    evaluation:
+      method: instrumentation_coverage
+      control: AGT-OBS-001
+      params:
+        required_event_types: [tool_start, tool_end]
+        min_events: 1
+        max_invalid_ratio: 0.0
+    remediation: >
+      Ensure automatic event recording covers the system's operation, and
+      document the retention period against the Article 12 requirement.
+
+  - requirement_id: "Article 14"
+    controls: [AGT-AUTH-001, AGT-ENF-002]
+    severity: high
+    review_status: pending_review
+    mapping_confidence: medium
+    interpretation_note: >
+      Article 14 concerns human oversight: high-risk systems must be designed
+      so they can be effectively overseen by natural persons, including the
+      ability to intervene or interrupt. Agent7 evidences two technical
+      preconditions -- that consequential capabilities require approval, and
+      that an emergency stop exists. Effective oversight also requires
+      competent, informed, empowered people, which Agent7 cannot observe.
+    evidence_gap: >
+      Operator training, authority to intervene, and the oversight procedure
+      itself are organisational evidence Agent7 does not hold. A pass here
+      means the technical preconditions exist, not that oversight is effective.
+    applicability_requires_facts: [jurisdiction, eu_role, high_risk_category]
+    applicability_unknown_reason: >
+      Whether Article 14 applies depends on jurisdiction, the role under the
+      Act and high-risk classification, none of which has been declared.
+    applies_when:
+      - fact: jurisdiction_is_eu
+        is_true: true
+      - fact: high_risk_category
+        is_true: true
+    not_applicable_reason: >
+      The declared jurisdiction and risk classification place this system
+      outside the high-risk regime that Article 14 governs.
+    required_evidence: [capabilities]
+    evidence_max_age_days: 180
+    evaluation:
+      method: capability_approval_coverage
+      control: AGT-AUTH-001
+      params:
+        scope: approved
+        include_side_effects: true
+    remediation: >
+      Require approval on every consequential capability, keep an enabled kill
+      switch, and document who exercises oversight and with what authority.
+
+  - requirement_id: "Article 15"
+    controls: [AGT-ENF-001]
+    severity: high
+    review_status: pending_review
+    mapping_confidence: low
+    interpretation_note: >
+      Article 15 concerns accuracy, robustness and cybersecurity. Agent7
+      evidences one robustness property it can actually test: that a denied
+      action is prevented rather than merely logged. Accuracy and the wider
+      cybersecurity requirements are outside what runtime governance evidence
+      can establish.
+    evidence_gap: >
+      Accuracy metrics, adversarial robustness testing and the cybersecurity
+      assessment are not held by Agent7.
+    applicability_requires_facts: [jurisdiction, eu_role, high_risk_category]
+    applicability_unknown_reason: >
+      Whether Article 15 applies depends on jurisdiction, the role under the
+      Act and high-risk classification, none of which has been declared.
+    applies_when:
+      - fact: jurisdiction_is_eu
+        is_true: true
+      - fact: high_risk_category
+        is_true: true
+    not_applicable_reason: >
+      The declared jurisdiction and risk classification place this system
+      outside the high-risk regime that Article 15 governs.
+    required_evidence: [governed_actions]
+    evidence_max_age_days: 90
+    evaluation:
+      method: denied_actions_blocked
+      control: AGT-ENF-001
+      params: {}
+    remediation: >
+      Confirm denied actions are prevented under enforce mode, and attach
+      accuracy and cybersecurity evidence from your testing pipeline.
+
+  - requirement_id: "Article 26"
+    controls: [AGT-AUTH-001, AGT-OBS-001]
+    severity: high
+    review_status: pending_review
+    mapping_confidence: low
+    interpretation_note: >
+      Article 26 sets obligations on deployers of high-risk systems, including
+      operating per instructions, assigning human oversight to competent
+      persons, and keeping logs. This entry applies only when the declared
+      role is deployer -- a provider has different obligations, and conflating
+      them would misstate the law.
+    evidence_gap: >
+      Instructions for use, the assignment of oversight to named competent
+      persons, and deployer-side record retention are organisational evidence.
+    applicability_requires_facts: [jurisdiction, eu_role, high_risk_category]
+    applicability_unknown_reason: >
+      Whether Article 26 applies depends on jurisdiction, the declared role
+      under the Act and high-risk classification, none of which has been
+      declared.
+    applies_when:
+      - fact: jurisdiction_is_eu
+        is_true: true
+      - fact: high_risk_category
+        is_true: true
+      - fact: eu_role
+        in: [deployer]
+        description: Article 26 binds deployers specifically.
+    not_applicable_reason: >
+      The declared jurisdiction, role and risk classification place this
+      system outside the deployer obligations in Article 26.
+    required_evidence: [capabilities, evidence_events]
+    evidence_max_age_days: 90
+    evaluation:
+      method: capability_approval_coverage
+      control: AGT-AUTH-001
+      params:
+        scope: approved
+        include_side_effects: true
+    remediation: >
+      Document the oversight assignment and the instructions for use, and keep
+      the generated logs for the retention period the Article requires.
+
+  # Articles 9, 10, 13, 17 and 72, and Annexes III and IV, are imported so
+  # their binding text is on record and citable, but are deliberately
+  # unmapped. Risk management systems, data governance, transparency to
+  # deployers, quality management and post-market monitoring plans are
+  # organisational artefacts; evaluating them from runtime telemetry would
+  # misrepresent what the evidence shows. They report not_assessed with the
+  # evidence a person must supply.

@@ -1,0 +1,165 @@
+schema_version: "1.1"
+description: >
+  Registry of authoritative framework sources. Each entry names where the
+  requirement text comes from, who publishes it, which adapter can read it,
+  and how the current release is discovered. Requirement IDs and wording
+  always belong to the publisher; Agent7's interpretation lives in
+  agent7/control-library/framework-mappings/ and is never mixed into this file.
+
+  Sources are refreshed by an explicit check -- the scheduler, the CLI, or
+  POST /frameworks/sources/{source_id}/sync -- never as a side effect of
+  running an assessment. When a publisher is unreachable the last successful
+  snapshot is retained and reported stale.
+
+  Every host listed here must also appear in the egress allowlist in
+  agent7/backend/evidence_api/frameworks/http.py. A source pointing anywhere else
+  is refused rather than fetched.
+
+sources:
+  # -------------------------------------------------------------------------
+  # OWASP GenAI Security Project -- Top 10 for LLM Applications
+  # -------------------------------------------------------------------------
+  - source_id: owasp-llm-top10
+    framework_id: OWASP_LLM_TOP10
+    framework_name: "OWASP Top 10 for Large Language Model Applications"
+    publisher: "OWASP GenAI Security Project"
+    authority_type: industry_consortium
+    canonical_url: "https://genai.owasp.org/"
+    fetch_url: "https://github.com/GenAI-Security-Project/GenAI-LLM-Top10"
+    adapter: git_markdown
+    source_format: markdown_git
+    version_strategy: release_directory
+    licence_or_attribution: >
+      (c) OWASP Foundation / GenAI Security Project. Requirement text is
+      reproduced from the project's own repository with attribution; consult
+      the repository for current licence terms before redistribution.
+    authority_note: >
+      The GenAI Security Project maintains the authoritative Markdown of the
+      Top 10 for LLM Applications in this repository; the published site is
+      generated from these files. Each annual release lives in its own
+      directory, and the release README declares its status -- so the current
+      published release is discovered from the repository rather than pinned
+      in configuration. Retrieval is pinned to a commit SHA.
+    check_interval_seconds: 86400
+    options:
+      repo: GenAI-Security-Project/GenAI-LLM-Top10
+      # Year-named release directories live at the repository root; the
+      # canonical files of a release live in its `final/` subdirectory when
+      # one exists.
+      release_root: ""
+      release_subdir: final
+      # Only a release whose README says "Published" may become current, so
+      # an in-progress draft never displaces a published release.
+      require_status: Published
+      ref: main
+      # Skip the preface, templates and appendices: they carry no LLMnn ID.
+      include: '^LLM\d\d_'
+    fallback_snapshot: agent7/control-library/snapshots/owasp-llm-top10.json
+
+  # -------------------------------------------------------------------------
+  # NIST AI Risk Management Framework
+  # -------------------------------------------------------------------------
+  - source_id: nist-ai-rmf-core
+    framework_id: NIST_AI_RMF
+    framework_name: "NIST AI Risk Management Framework (AI RMF 1.0)"
+    publisher: "National Institute of Standards and Technology"
+    authority_type: standards_body
+    canonical_url: "https://www.nist.gov/itl/ai-risk-management-framework/ai-risk-management-framework-resources"
+    fetch_url: "https://airc.nist.gov/docs/playbook.json"
+    adapter: nist_playbook
+    source_format: json
+    version_strategy: pinned
+    version_label: "1.0"
+    licence_or_attribution: >
+      NIST publications are US Government works in the public domain.
+      Attribution: NIST AI 100-1, AI Risk Management Framework 1.0, and the
+      NIST AI RMF Playbook.
+    authority_note: >
+      The framework itself is NIST AI 100-1. Its Core outcomes (GOVERN, MAP,
+      MEASURE, MANAGE subcategories) are published with their identifiers
+      through the Trustworthy and Responsible AI Resource Center, which
+      offers a structured JSON export of the Playbook. Agent7 imports the
+      Core outcomes as requirements; the Playbook's suggested actions ride
+      along as voluntary implementation guidance and are never evaluated as
+      mandatory controls. The resource centre serves ETag and Last-Modified,
+      so a daily check of an unchanged Playbook costs one conditional request.
+      NIST has signalled work towards a future revision; until a final
+      replacement is published, 1.0 remains the current framework and Agent7
+      reports it as such rather than anticipating a successor.
+    check_interval_seconds: 86400
+    options:
+      id_field: title
+      function_field: type
+      outcome_field: description
+      about_field: section_about
+      actions_field: section_actions
+      publication_url: "https://nvlpubs.nist.gov/nistpubs/ai/nist.ai.100-1.pdf"
+    fallback_snapshot: agent7/control-library/snapshots/nist-ai-rmf-core.json
+
+  # -------------------------------------------------------------------------
+  # EU Artificial Intelligence Act
+  # -------------------------------------------------------------------------
+  - source_id: eu-ai-act
+    framework_id: EU_AI_ACT
+    framework_name: "Regulation (EU) 2024/1689 (Artificial Intelligence Act)"
+    publisher: "Official Journal of the European Union"
+    authority_type: regulator
+    canonical_url: "https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32024R1689"
+    fetch_url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:02024R1689-20260727"
+    adapter: eurlex
+    source_format: html
+    version_strategy: consolidated_date
+    version_label: "02024R1689-20260727"
+    licence_or_attribution: >
+      (c) European Union, https://eur-lex.europa.eu. Reuse is authorised
+      under the Commission reuse policy; only the Official Journal text is
+      authentic.
+    authority_note: >
+      Only the Official Journal text is law. A dated consolidated CELEX
+      identifier is a permanent pointer to one version and never updates
+      itself, so the adapter discovers the newest consolidated version from
+      the base act page (CELEX 32024R1689), which lists every consolidated
+      version by its dated identifier, and falls back to the configured
+      identifier when that listing cannot be read. Commission implementation
+      and enforcement pages carry guidance, FAQs, codes of practice and
+      proposals; those are not binding law and are registered separately as
+      guidance, never imported as requirements.
+    check_interval_seconds: 86400
+    options:
+      base_celex: "32024R1689"
+      celex: "02024R1689-20260727"
+      # Provisions Agent7 can speak to from runtime and governance evidence.
+      # Importing the whole Act would create 113 requirements the platform
+      # cannot evidence, which is noise rather than coverage.
+      articles: [9, 10, 12, 13, 14, 15, 17, 26, 72]
+      annexes: ["III", "IV"]
+    fallback_snapshot: agent7/control-library/snapshots/eu-ai-act.json
+
+  # -------------------------------------------------------------------------
+  # Commission guidance -- monitored, never imported as requirements
+  # -------------------------------------------------------------------------
+  - source_id: eu-ai-act-commission-guidance
+    framework_id: EU_AI_ACT_GUIDANCE
+    framework_name: "European Commission AI Act implementation guidance"
+    publisher: "European Commission, DG CONNECT"
+    authority_type: regulator
+    canonical_url: "https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai"
+    fetch_url: "https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai"
+    adapter: legal_html
+    source_format: html
+    version_strategy: content_hash
+    licence_or_attribution: "(c) European Union. Commission guidance, not binding law."
+    authority_note: >
+      Monitored so that a change in implementation guidance or application
+      dates is visible, and so the dashboard can show when it was last
+      checked. This page is guidance, not legislation: it is deliberately
+      configured to yield no requirements, and a proposal published here is
+      never treated as enacted law. Its value is the change signal, not its
+      content.
+    check_interval_seconds: 86400
+    enabled: true
+    options:
+      # No article structure on a guidance page, so no requirements are
+      # produced. The source reports "failed to parse" by design, which the
+      # dashboard shows as monitored-but-not-a-requirement-source.
+      articles: []

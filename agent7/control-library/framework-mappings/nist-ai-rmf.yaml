@@ -1,0 +1,177 @@
+framework_id: NIST_AI_RMF
+mapping_version: "1.0"
+applies_to_framework_versions: ["1.0"]
+description: >
+  Agent7's interpretation of NIST AI RMF 1.0 Core outcomes. The outcome text
+  is NIST's and lives in the retrieved snapshot; nothing here restates it.
+
+  Two deliberate limits on this file:
+
+  Only outcomes Agent7 can evidence from runtime, capability and enforcement
+  data are mapped. AI RMF 1.0 has 72 Core subcategories, and most of them ask
+  for organisational practices -- policies, workforce diversity, stakeholder
+  engagement, documented risk tolerances -- that no runtime platform can
+  observe. Mapping those to telemetry would be a category error, so they stay
+  unmapped and report not_assessed with the evidence a person must supply.
+
+  The Playbook's suggested actions are never used as pass criteria. NIST
+  publishes them as voluntary; treating them as controls would invent
+  obligations NIST did not impose.
+
+mappings:
+  - requirement_id: "GOVERN 1.1"
+    controls: [AGT-AUTH-001]
+    severity: medium
+    review_status: pending_review
+    mapping_confidence: low
+    interpretation_note: >
+      The outcome asks that legal and regulatory requirements involving AI are
+      understood, managed and documented. Agent7 can evidence one narrow slice
+      -- that the system's jurisdiction and risk classification have been
+      declared by a person rather than assumed. It cannot evidence that the
+      resulting obligations were correctly identified.
+    evidence_gap: >
+      Legal register, regulatory analysis and counsel sign-off are
+      organisational artefacts Agent7 does not hold. A pass here means the
+      declaration exists, not that the legal analysis is correct.
+    applies_when: []
+    required_evidence: [assessment_inputs]
+    evaluation:
+      method: control_configured
+      control: AGT-AUTH-001
+      params:
+        collector: assessment_inputs
+        control_name: declared legal context
+        min_count: 1
+    remediation: >
+      Record jurisdiction, intended use and high-risk classification in
+      Assessment Inputs, and attach the legal analysis that justifies them.
+
+  - requirement_id: "GOVERN 1.5"
+    controls: [AGT-OBS-001]
+    severity: medium
+    review_status: pending_review
+    mapping_confidence: medium
+    interpretation_note: >
+      The outcome asks for ongoing monitoring and periodic review of the risk
+      management process. Agent7 evidences the monitoring half directly: the
+      system is instrumented and producing governance events. Periodic review
+      by people is not observable here.
+    evidence_gap: >
+      Meeting records, review cadence and sign-off for the risk management
+      process must be supplied from your governance process.
+    applies_when:
+      - fact: capability_count
+        gte: 1
+    not_applicable_reason: >
+      No capabilities are discovered, so there is no AI system activity to
+      monitor within this boundary.
+    required_evidence: [evidence_events]
+    evidence_max_age_days: 30
+    evaluation:
+      method: instrumentation_coverage
+      control: AGT-OBS-001
+      params:
+        min_events: 1
+    remediation: >
+      Instrument the system so model and tool activity is recorded, then
+      schedule and minute the periodic review.
+
+  - requirement_id: "MANAGE 2.3"
+    controls: [AGT-ENF-002]
+    severity: high
+    review_status: reviewed
+    reviewed_by: local_governance_reviewer
+    reviewed_at: "2026-10-17"
+    mapping_confidence: high
+    interpretation_note: >
+      The outcome asks for mechanisms to supersede, disengage or deactivate
+      AI systems that demonstrate performance or outcomes inconsistent with
+      intended use. That is precisely what a kill switch is, and Agent7 can
+      evidence both its existence and whether it is enabled.
+    applies_when:
+      - fact: capability_count
+        gte: 1
+    not_applicable_reason: >
+      No capabilities are discovered, so there is no deployed AI behaviour to
+      deactivate.
+    required_evidence: [kill_switches]
+    evaluation:
+      method: control_configured
+      control: AGT-ENF-002
+      params:
+        collector: kill_switches
+        control_name: kill switch
+        require_field: enabled
+        min_count: 1
+    remediation: >
+      Configure and enable a kill switch covering the system's external
+      capabilities, and rehearse using it.
+
+  - requirement_id: "MANAGE 4.1"
+    controls: [AGT-OBS-001, AGT-ENF-001]
+    severity: medium
+    review_status: pending_review
+    mapping_confidence: medium
+    interpretation_note: >
+      The outcome asks for post-deployment monitoring plans, including
+      mechanisms for capturing and evaluating input from users and other
+      relevant parties. Agent7 evidences the runtime-monitoring component:
+      governed actions are recorded with their decisions.
+    evidence_gap: >
+      User feedback capture, appeal and override channels are organisational
+      mechanisms Agent7 does not observe.
+    applies_when:
+      - fact: action_count
+        gte: 1
+    not_applicable_reason: >
+      No governed action has been recorded, so there is no deployed behaviour
+      to monitor.
+    required_evidence: [governed_actions]
+    evidence_max_age_days: 30
+    evaluation:
+      method: enforcement_decisions_recorded
+      control: AGT-ENF-001
+      params:
+        min_actions: 1
+    remediation: >
+      Ensure every consequential action is submitted for a governance
+      decision, so post-deployment monitoring has complete coverage.
+
+  - requirement_id: "MEASURE 2.6"
+    controls: [AGT-ENF-001]
+    severity: high
+    review_status: reviewed
+    reviewed_by: local_governance_reviewer
+    reviewed_at: "2026-10-17"
+    mapping_confidence: medium
+    interpretation_note: >
+      The outcome asks that the AI system is evaluated regularly for safety
+      risks, and that deployment is informed by whether it fails safely. The
+      observable form of failing safely in this platform is that a denied
+      action does not execute.
+    evidence_gap: >
+      Safety evaluation results from model testing are not held by Agent7 and
+      must be supplied from your evaluation pipeline.
+    applies_when:
+      - fact: action_count
+        gte: 1
+    not_applicable_reason: >
+      No governed action has been recorded, so safe-failure behaviour has not
+      been exercised.
+    required_evidence: [governed_actions]
+    evidence_max_age_days: 90
+    evaluation:
+      method: denied_actions_blocked
+      control: AGT-ENF-001
+      params: {}
+    remediation: >
+      Exercise a policy violation under enforce mode and confirm the action is
+      prevented, not merely logged.
+
+  # The remaining 67 Core outcomes are deliberately unmapped. They ask for
+  # organisational practices -- documented risk tolerances, workforce
+  # diversity, third-party agreements, impact assessments, stakeholder
+  # engagement -- that Agent7 cannot observe from runtime evidence. They
+  # report not_assessed, which is the honest answer, rather than being
+  # mapped to whatever telemetry happens to be nearby.

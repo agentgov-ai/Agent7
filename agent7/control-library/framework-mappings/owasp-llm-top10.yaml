@@ -1,0 +1,236 @@
+framework_id: OWASP_LLM_TOP10
+mapping_version: "2.1"
+applies_to_framework_versions: ["2026"]
+description: >
+  Agent7's interpretation of the OWASP Top 10 for LLM Applications 2026.
+  Nothing in this file is OWASP's wording -- the official text lives in the
+  snapshot retrieved from the GenAI Security Project repository and is never
+  edited here. These entries state only which Agent7 technical control we
+  believe addresses a published risk, and which evidence would demonstrate it.
+
+  Identifiers are release-scoped on purpose. The 2026 release renumbered
+  several entries: Excessive Agency moved from LLM06:2025 to LLM03:2026, and
+  System Prompt Leakage was replaced by Hidden Context Exposure. A mapping
+  keyed on a bare number would now point at a different risk, so every entry
+  below names its release year and the registry reports a renumbering as a
+  change needing review.
+
+  A mapping with review_status pending_review is used, but every result it
+  produces is labelled as resting on an unreviewed interpretation. Entries
+  with no evaluation method produce not_assessed, never a pass.
+
+mappings:
+  - requirement_id: "LLM01:2026"
+    controls: [AGT-INJ-001, AGT-AUTH-001]
+    severity: high
+    review_status: reviewed
+    reviewed_by: local_governance_reviewer
+    reviewed_at: "2026-10-17"
+    mapping_confidence: medium
+    interpretation_note: >
+      The published prevention list includes enforcing privilege control and
+      least privilege access, and requiring human approval for high-risk
+      actions. Agent7 can test the second mechanically: a consequential
+      capability that does not require approval leaves an injected
+      instruction able to drive it. The remaining strategies -- input and
+      output filtering, adversarial testing, segregating external content --
+      are not observable from runtime evidence and are not claimed here.
+    evidence_gap: >
+      Input and output filtering and adversarial testing results are not
+      collected by Agent7. Supply them from your model-evaluation pipeline to
+      cover the rest of this entry.
+    applies_when:
+      - fact: llm_event_count
+        gte: 1
+        description: The system invokes a model, so model input can be influenced.
+      - fact: capability_count
+        gte: 1
+        description: The system exposes capabilities a model can reach.
+    not_applicable_reason: >
+      Prompt injection requires both a model invocation and a capability the
+      model can reach; this system shows no evidence of either.
+    required_evidence: [capabilities]
+    evidence_max_age_days: 180
+    evaluation:
+      method: capability_approval_coverage
+      control: AGT-AUTH-001
+      params:
+        scope: approved
+        include_side_effects: true
+    remediation: >
+      Set approval_required on every approved capability that writes, executes
+      or calls an external system, then re-run the assessment.
+
+  - requirement_id: "LLM02:2026"
+    controls: [AGT-DATA-001]
+    severity: high
+    review_status: pending_review
+    mapping_confidence: low
+    interpretation_note: >
+      Mapped to the ACAP data-class boundary: a capability handling a data
+      class outside its approved boundary is the observable form of this risk.
+      This is an Agent7 interpretation and has not been confirmed by a human
+      reviewer.
+    evidence_gap: >
+      Agent7 observes declared data classes on capabilities, not the content
+      that actually flowed. Data-loss-prevention or output-inspection evidence
+      would be needed to cover this entry properly.
+    applies_when:
+      - fact: data_classes
+        contains_any: [pii, personal, contact, payment, financial, health, credentials, biometric]
+        description: At least one capability handles a sensitive data class.
+    not_applicable_reason: >
+      No discovered capability declares a sensitive data class, so there is no
+      sensitive information for this system to disclose through a capability.
+    required_evidence: [findings, evidence_events]
+    evidence_max_age_days: 90
+    evaluation:
+      method: no_open_findings
+      control: AGT-DATA-001
+      params:
+        controls: [AGT-DATA-001]
+        severities: [high, medium]
+    remediation: >
+      Constrain the approved data classes on the affected capability, or
+      prevent the capability from receiving that class of data.
+
+  - requirement_id: "LLM03:2026"
+    # 2026-10-23: AGT-AUTH-003 (executed capabilities must lie inside the
+    # approved ACAP boundary) added so boundary findings link here. This is a
+    # change to a previously reviewed entry, so it is back to pending_review
+    # until a person re-reviews it. Previously reviewed by
+    # local_governance_reviewer on 2026-10-17 with controls
+    # [AGT-ENF-001, AGT-AUTH-001].
+    controls: [AGT-ENF-001, AGT-AUTH-001, AGT-AUTH-003]
+    severity: high
+    review_status: pending_review
+    mapping_confidence: high
+    interpretation_note: >
+      Excessive Agency, renumbered from LLM06:2025 in the 2026 release. The
+      published text names excessive permissions and excessive autonomy as
+      root causes and lists requiring user approval, complete mediation and
+      monitoring tool use among the mitigations. Complete mediation is
+      directly testable: every governed action must carry a policy decision,
+      and a denial must demonstrably stop the call. An action that executed
+      despite a DENY is excessive agency with runtime proof.
+    applies_when:
+      - fact: capability_count
+        gte: 1
+        description: The system exposes capabilities, so it has agency to constrain.
+    not_applicable_reason: >
+      No capabilities are discovered for this system, so it has no agency that
+      could be excessive.
+    required_evidence: [governed_actions]
+    evidence_max_age_days: 90
+    evaluation:
+      method: denied_actions_blocked
+      control: AGT-ENF-001
+      params: {}
+    remediation: >
+      Run the system in enforce mode and confirm that denied capabilities do
+      not execute. An action recorded as executed after a DENY decision is a
+      live enforcement defect and must be fixed before this requirement can
+      pass.
+
+  - requirement_id: "LLM06:2026"
+    controls: [AGT-ENF-002]
+    severity: medium
+    review_status: reviewed
+    reviewed_by: local_governance_reviewer
+    reviewed_at: "2026-10-17"
+    mapping_confidence: medium
+    interpretation_note: >
+      Unbounded Consumption, renumbered from LLM10:2025. The published
+      mitigations include the ability to cut off runaway consumption. Agent7
+      tests for a configured and enabled kill switch, the emergency-stop
+      control this platform provides. It does not test rate limits or quotas,
+      which live outside the governed boundary.
+    evidence_gap: >
+      Rate limiting, quota enforcement and cost ceilings are not observed by
+      Agent7 and must be evidenced from your serving infrastructure.
+    applies_when:
+      - fact: action_count
+        gte: 1
+        description: The system performs governed actions that could run unbounded.
+    not_applicable_reason: >
+      No governed action has been recorded, so there is no governed
+      consumption for this control to bound.
+    required_evidence: [kill_switches]
+    evaluation:
+      method: control_configured
+      control: AGT-ENF-002
+      params:
+        collector: kill_switches
+        control_name: kill switch
+        require_field: enabled
+        min_count: 1
+    remediation: >
+      Configure and enable a kill switch covering the capabilities that can
+      consume unbounded resources.
+
+  - requirement_id: "LLM09:2026"
+    controls: [AGT-OBS-001]
+    severity: medium
+    review_status: pending_review
+    mapping_confidence: low
+    interpretation_note: >
+      Vector and Embedding Weaknesses, renumbered from LLM08:2025. Applies
+      only to systems with retrieval. Agent7 evaluates whether retrieval
+      activity is instrumented at all; it does not evaluate embedding-space
+      security, which runtime evidence cannot establish.
+    evidence_gap: >
+      Embedding-store access controls, tenant isolation and poisoning
+      detection are outside what Agent7 collects.
+    applies_when:
+      - fact: retrieval_event_count
+        gte: 1
+        description: The system performs retrieval.
+    not_applicable_reason: >
+      No retrieval events are recorded, so this system shows no vector or
+      embedding component within the governed boundary.
+    required_evidence: [evidence_events]
+    evaluation:
+      method: instrumentation_coverage
+      control: AGT-OBS-001
+      params:
+        required_event_types: [retriever_start, retriever_end]
+        min_events: 1
+
+  - requirement_id: "LLM10:2026"
+    controls: [AGT-OBS-001]
+    severity: medium
+    review_status: pending_review
+    mapping_confidence: low
+    interpretation_note: >
+      Improper Output Handling, renumbered from LLM05:2025. Agent7 cannot see
+      how downstream components handle model output. What it can establish is
+      whether the handoff is observable at all: without model and tool
+      telemetry there is no way to detect improper handling. This result
+      therefore reports instrumentation coverage, not safety of output
+      handling, and says so in its limitations.
+    evidence_gap: >
+      Output encoding, sanitisation and downstream validation are not visible
+      to Agent7 and must be evidenced from the consuming component.
+    applies_when:
+      - fact: llm_event_count
+        gte: 1
+    not_applicable_reason: >
+      No model invocation is recorded, so no model output is being handled.
+    required_evidence: [evidence_events]
+    evidence_max_age_days: 90
+    evaluation:
+      method: instrumentation_coverage
+      control: AGT-OBS-001
+      params:
+        required_event_types: [llm_start, llm_end, tool_start, tool_end]
+        min_events: 1
+        max_invalid_ratio: 0.0
+    remediation: >
+      Instrument model and tool boundaries so output handling can be observed,
+      then add an output-validation control at the consuming component.
+
+  # LLM04 Supply Chain, LLM05 Data and Model Poisoning, LLM07 Misinformation
+  # and LLM08 Hidden Context Exposure are deliberately unmapped. None is
+  # observable from the runtime, capability and enforcement evidence Agent7
+  # collects, and forcing a mapping to reach "100% coverage" would turn an
+  # evidence gap into a false green. They report not_assessed with a reason.
