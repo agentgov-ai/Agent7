@@ -4,10 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-governance-sdk"
-version = "0.1.0"
+version = "0.1.1"
 description = "Privacy-safe governance evidence instrumentation for AI agents and Python workflows."
 requires-python = ">=3.10"
 readme = "README.md"
+license = "MIT"
+authors = [{ name = "Shreyansh Sharma", email = "shreyanssh31@gmail.com" }]
+maintainers = [{ name = "Shreyansh Sharma", email = "shreyanssh31@gmail.com" }]
 keywords = ["ai", "governance", "evidence", "instrumentation", "agents", "llm", "compliance"]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -23,9 +26,9 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/Shrey721/Restaurant_Agent"
-Repository = "https://github.com/Shrey721/Restaurant_Agent"
-Issues = "https://github.com/Shrey721/Restaurant_Agent/issues"
+Homepage = "https://github.com/agentgov-ai/Agent7"
+Repository = "https://github.com/agentgov-ai/Agent7"
+Issues = "https://github.com/agentgov-ai/Agent7/issues"
 
 [project.optional-dependencies]
 openai = ["openai"]
