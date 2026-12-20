@@ -7,7 +7,7 @@ from typing import Any
 
 from .sanitize import utc_now
 
-# Verdicts. This milestone deliberately ships only these three -- no
+# Verdicts. The SDK deliberately ships only these three -- no
 # MODIFY / REDACT / ESCALATE until the enforcement path is proven.
 VERDICT_ALLOW = "ALLOW"
 VERDICT_DENY = "DENY"

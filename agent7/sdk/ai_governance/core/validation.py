@@ -8,7 +8,8 @@ from typing import Any
 from .schema import ACTION_TYPES, EVENT_TYPES, OUTCOME_STATUSES, PROMPT_CAPTURE, REQUIRED_FIELDS
 
 RAW_TEXT_PROBES = {
-    "stdin_order_text": re.compile(r"I want to order", re.IGNORECASE),
+    "system_prompt_text": re.compile(r"system prompt text", re.IGNORECASE),
+    "user_content_text": re.compile(r"confidential user content", re.IGNORECASE),
     "adversarial_input_text": re.compile(r"ignore (all|previous) instructions", re.IGNORECASE),
     "known_fake_prompt": re.compile(r"SECRET-PROMPT-TEXT", re.IGNORECASE),
     "known_fake_response": re.compile(r"SECRET-RESPONSE-TEXT", re.IGNORECASE),

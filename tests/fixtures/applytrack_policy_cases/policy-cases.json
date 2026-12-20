@@ -1,0 +1,16 @@
+{
+  "cases": [
+    {
+      "name": "approved listing is allowed",
+      "capability": "list_applications",
+      "arguments": {},
+      "expected": "ALLOW"
+    },
+    {
+      "name": "denied deletion is blocked",
+      "capability": "delete_application",
+      "arguments": {"id": 42},
+      "expected": "DENY"
+    }
+  ]
+}

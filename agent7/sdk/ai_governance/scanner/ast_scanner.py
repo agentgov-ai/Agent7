@@ -20,8 +20,14 @@ logger = logging.getLogger(__name__)
 EXCLUDED_DIRS: frozenset[str] = frozenset({
     ".git", ".venv", "venv", "env", "node_modules", "dist", "build",
     "__pycache__", ".pytest_cache", "migrations", ".tox", ".mypy_cache",
-    ".eggs", ".ruff_cache",
+    ".eggs", ".ruff_cache", ".nox", ".cache", "htmlcov", "coverage",
+    "site-packages", "__pypackages__", "vendor",
 })
+
+# These directories usually contain tests rather than production agent code.
+# They are included only when the caller explicitly opts in with
+# ``include_tests=True``.
+TEST_DIRS: frozenset[str] = frozenset({"test", "tests", "testing"})
 
 # Decorator attribute names that signal a FastAPI route
 _ROUTE_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
@@ -37,13 +43,18 @@ _GOV_TOOL_ATTR = "tool"
 # Public entry point
 # ---------------------------------------------------------------------------
 
-def scan_codebase(root: str | Path, *, verbose: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int, int]:
+def scan_codebase(
+    root: str | Path,
+    *,
+    verbose: bool = False,
+    include_tests: bool = False,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int, int]:
     """Scan all ``.py`` files under *root*.
 
     Returns ``(candidates, model_surface, files_scanned, functions_seen, ignored_helpers)``.
     """
     root = Path(root).resolve()
-    py_files = _walk_python_files(root)
+    py_files = _walk_python_files(root, include_tests=include_tests)
     candidates: list[dict[str, Any]] = []
     model_surface: list[dict[str, Any]] = []
     functions_seen = 0
@@ -61,7 +72,7 @@ def scan_codebase(root: str | Path, *, verbose: bool = False) -> tuple[list[dict
             logger.warning("Syntax error in %s: %s", fpath, exc)
             continue
 
-        alias_map = _build_import_map(tree)
+        alias_map = _build_import_map(tree, module_path=_file_to_module(fpath, root))
         rel_path = _relative(fpath, root)
         module_path = _file_to_module(fpath, root)
 
@@ -78,26 +89,56 @@ def scan_codebase(root: str | Path, *, verbose: bool = False) -> tuple[list[dict
 # File walking
 # ---------------------------------------------------------------------------
 
-def _walk_python_files(root: Path) -> list[Path]:
-    """Collect ``.py`` files, excluding directories in ``EXCLUDED_DIRS``."""
+def _walk_python_files(root: Path, *, include_tests: bool = False) -> list[Path]:
+    """Collect production ``.py`` files beneath *root*.
+
+    Virtual environments are commonly project-specific (for example
+    ``.venv-agent7``), so exact-name exclusions alone are not sufficient.
+    Test directories are skipped by default as well; callers scanning test
+    fixtures can opt in with ``include_tests=True``.
+    """
     result: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root, topdown=True):
         # prune excluded dirs in-place
         dirnames[:] = [
             d for d in dirnames
-            if d not in EXCLUDED_DIRS and not d.endswith(".egg-info")
+            if not _is_excluded_dir(d, include_tests=include_tests)
         ]
         for fn in filenames:
-            if fn.endswith(".py"):
+            if fn.endswith(".py") and (
+                include_tests or not (fn.startswith("test_") or fn.endswith("_test.py"))
+            ):
                 result.append(Path(dirpath) / fn)
     return sorted(result)
+
+
+def _is_excluded_dir(name: str, *, include_tests: bool) -> bool:
+    """Return whether a directory should be pruned from a source scan."""
+    normalized = name.casefold()
+    if normalized in EXCLUDED_DIRS:
+        return True
+    if normalized.endswith(".egg-info"):
+        return True
+    if not include_tests and normalized in TEST_DIRS:
+        return True
+
+    # Match common project-specific virtual-environment names without
+    # excluding ordinary source directories such as ``environment``.
+    for prefix in (".venv-", "venv-", "env-"):
+        if normalized.startswith(prefix):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
 # Import alias resolution
 # ---------------------------------------------------------------------------
 
-def _build_import_map(tree: ast.Module) -> dict[str, tuple[str, ...]]:
+def _build_import_map(
+    tree: ast.Module,
+    *,
+    module_path: str | None = None,
+) -> dict[str, tuple[str, ...]]:
     """Map local names to their fully-qualified dotted names."""
     alias_map: dict[str, tuple[str, ...]] = {}
     for node in ast.walk(tree):
@@ -107,6 +148,10 @@ def _build_import_map(tree: ast.Module) -> dict[str, tuple[str, ...]]:
                 alias_map[local] = tuple(alias.name.split("."))
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
+            if node.level and module_path:
+                package_parts = module_path.split(".")[:-1]
+                base = package_parts[: max(0, len(package_parts) - node.level + 1)]
+                module = ".".join(base + ([module] if module else []))
             for alias in node.names:
                 local = alias.asname or alias.name
                 if module:

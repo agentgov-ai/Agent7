@@ -7,10 +7,6 @@ name = "agent-governance-sdk"
 version = "0.1.0"
 description = "Privacy-safe governance evidence instrumentation for AI agents and Python workflows."
 requires-python = ">=3.10"
-license = "MIT"
-authors = [
-  { name = "AI Governance SDK Maintainers", email = "maintainers@example.com" },
-]
 readme = "README.md"
 keywords = ["ai", "governance", "evidence", "instrumentation", "agents", "llm", "compliance"]
 classifiers = [
@@ -27,9 +23,9 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/agentgov-ai/Agent7"
-Repository = "https://github.com/agentgov-ai/Agent7"
-Issues = "https://github.com/agentgov-ai/Agent7/issues"
+Homepage = "https://github.com/Shrey721/Restaurant_Agent"
+Repository = "https://github.com/Shrey721/Restaurant_Agent"
+Issues = "https://github.com/Shrey721/Restaurant_Agent/issues"
 
 [project.optional-dependencies]
 openai = ["openai"]

@@ -95,11 +95,14 @@ def build_scan_summary(
     model_surface: list[dict[str, Any]],
     ignored_helpers_count: int,
     unenumerated_surface: list[str] | None = None,
+    agent_tools: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build the scan_summary section."""
     high = sum(1 for c in candidates if c.get("risk") == "high")
     medium = sum(1 for c in candidates if c.get("risk") == "medium")
     low = sum(1 for c in candidates if c.get("risk") == "low")
+    registered = agent_tools or []
+    unresolved = [item.get("name", "?") for item in registered if item.get("resolution_status") != "resolved"]
     return {
         "files_scanned": files_scanned,
         "functions_seen": functions_seen,
@@ -109,5 +112,8 @@ def build_scan_summary(
         "medium_risk_count": medium,
         "low_risk_count": low,
         "ignored_helpers_count": ignored_helpers_count,
-        "unenumerated_surface": unenumerated_surface or [],
+        "agent_tools_found": len(registered),
+        "unresolved_agent_tools": unresolved,
+        "coverage_status": "incomplete" if unresolved else "complete",
+        "unenumerated_surface": unenumerated_surface or unresolved,
     }

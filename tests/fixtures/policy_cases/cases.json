@@ -1,0 +1,16 @@
+{
+  "cases": [
+    {
+      "name": "approved read is allowed",
+      "capability": "list_applications",
+      "arguments": {"user_id": 7},
+      "expected": "ALLOW"
+    },
+    {
+      "name": "denied delete is blocked",
+      "capability": "delete_application",
+      "arguments": {"application_id": 42},
+      "expected": "DENY"
+    }
+  ]
+}

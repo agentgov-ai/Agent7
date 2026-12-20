@@ -4,7 +4,15 @@ import uuid
 from typing import Any
 
 from ai_governance.core import fingerprint
-from ai_governance.adapters.llm_common import finish_reasons, get_value, message_count, message_roles, token_usage
+from ai_governance.adapters.llm_common import (
+    finish_reasons,
+    get_value,
+    message_count,
+    message_roles,
+    response_tool_calls,
+    token_usage,
+    tool_surface,
+)
 
 
 class OpenAIAdapter:
@@ -60,6 +68,16 @@ class _GovernedChatCompletions:
         user_id_hash = context["user_id_hash"]
         model_name = kwargs.get("model")
         messages = kwargs.get("messages")
+        offered_tools = gov.check_tool_surface(
+            tool_surface(kwargs.get("tools")),
+            run_id=run_id,
+            parent_run_id=parent_run_id,
+            session_id=session_id,
+            user_id_hash=user_id_hash,
+            operation=operation,
+            provider="openai",
+            model_name=model_name,
+        )
         prompt_hash = fingerprint({"messages": messages}) if messages is not None else fingerprint({"args_count": len(args)})
         roles = message_roles(messages)
         gov.tracker.start(run_id, operation)
@@ -80,7 +98,7 @@ class _GovernedChatCompletions:
                 "message_count": message_count(messages),
                 "roles": roles,
             },
-            attributes={"operation": operation},
+            attributes={"operation": operation, "tool_surface": offered_tools},
         )
         try:
             response = self._wrapped.create(*args, **kwargs)
@@ -126,6 +144,7 @@ class _GovernedChatCompletions:
                 "operation": operation,
                 "response_hash": fingerprint(response_shape),
                 "finish_reasons": reasons,
+                "tool_calls": response_tool_calls(response),
             },
             outcome={
                 "input_tokens": usage.get("prompt_tokens"),

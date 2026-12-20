@@ -77,6 +77,10 @@ def _validate_enforcement(config: dict[str, Any]) -> None:
             f"enforcement_mode must be one of {sorted(ENFORCEMENT_MODES)}, got {mode!r}"
         )
 
+    block_unmanaged_tools = config.get("block_unmanaged_tools")
+    if block_unmanaged_tools is not None and not isinstance(block_unmanaged_tools, bool):
+        raise ValueError("governance manifest 'block_unmanaged_tools' must be a boolean")
+
     switches = config.get("kill_switches")
     if switches is None:
         return

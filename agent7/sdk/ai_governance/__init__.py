@@ -1,12 +1,18 @@
-"""Removable governance-evidence instrumentation for AI agents.
+"""Privacy-safe governance instrumentation for Python AI agents and workflows.
 
-Activated only when the GOVERNANCE_EVIDENCE=1 environment variable is set at
-startup (see bootstrap.init_governance). Passive: attaches a LangChain
-callback handler through the invocation config and writes privacy-safe JSONL
-events under artifacts/governance/. Never captures raw prompts or responses.
+The package is framework-neutral by default. Optional adapters add integration
+support for providers and frameworks without making them base dependencies.
+Events contain governance metadata and hashes rather than raw prompts,
+responses, arguments, or results by default.
 """
 
-from .client import ApprovalContext, GovernanceClient
+from .approval import ApprovalSigner
+from .client import (
+    ApprovalContext,
+    GovernanceClient,
+    ManualActionContext,
+    UnmanagedToolSurfaceError,
+)
 from .core import EventBuilder, SessionTracker, fingerprint, sanitize, utc_now, validate_event
 from .discovery import discover_tools, write_tool_discovery
 from .enforcement import Agent7Blocked, EnforcementPolicy, blocked_result
@@ -26,11 +32,14 @@ except ModuleNotFoundError as exc:
 
 __all__ = [
     "Agent7Blocked",
+    "ApprovalSigner",
     "ApprovalContext",
     "EnforcementPolicy",
     "EventBuilder",
     "EvidenceApiSink",
     "GovernanceClient",
+    "ManualActionContext",
+    "UnmanagedToolSurfaceError",
     "GovernanceCallback",
     "GovernanceEventWriter",
     "HttpSink",

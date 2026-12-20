@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.request import Request, urlopen
 
+from ai_governance.approval import ApprovalSigner
 from ai_governance.core.actions import (
     DEFAULT_ENFORCEMENT_MODE,
     ENFORCEMENT_MODES,
@@ -342,14 +343,28 @@ def build_action_request(
 # ----------------------------------------------------------------------
 
 
-def verify_approval_token(request: ActionRequest, approval: Any) -> bool:
+def verify_approval_token(
+    request: ActionRequest,
+    approval: Any,
+    *,
+    signer: ApprovalSigner | None = None,
+    arguments_hash: str | None = None,
+) -> bool:
     """Return True only for an approval Agent7 has a reason to trust.
 
-    ``approval.granted`` is intentionally NOT sufficient: it is asserted by the
-    very code being governed and can be set by it. Only an explicitly verified
-    marker counts. This is the seam where real signature verification belongs;
-    today it is a deterministic flag check, not cryptography.
+    A configured :class:`ApprovalSigner` verifies request-bound tokens. The
+    mapping form remains for backwards compatibility with integrations that
+    already perform verification outside this package; ``granted`` alone is
+    never accepted.
     """
+    if signer is not None and isinstance(approval, str):
+        return signer.verify(
+            approval,
+            system_id=request.system_id,
+            capability_name=request.capability_name,
+            arguments_hash=arguments_hash if arguments_hash is not None else request.arguments_hash,
+            action_type=request.action_type,
+        )
     if not isinstance(approval, dict):
         return False
     return any(approval.get(key) is True for key in TRUSTED_APPROVAL_FIELDS)

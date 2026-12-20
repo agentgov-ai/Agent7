@@ -4,16 +4,21 @@ import functools
 import inspect
 import logging
 import os
+import copy
 import uuid
+from collections.abc import Mapping
 from contextvars import ContextVar, Token
-from dataclasses import dataclass, field as dataclass_field
+from dataclasses import dataclass, field as dataclass_field, is_dataclass, replace as dataclass_replace
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
+from ai_governance.approval import ApprovalSigner
 from ai_governance.core import EventBuilder, SessionTracker, fingerprint, raw_text_problems, sanitize
+from ai_governance.core.sanitize import privacy_safe_summary
 from ai_governance.core.actions import (
     DEFAULT_ENFORCEMENT_MODE,
     EXECUTION_ERROR,
+    MODE_ENFORCE,
     MODE_OBSERVE,
     ActionRequest,
 )
@@ -56,6 +61,16 @@ _ON_DENY_CHOICES = frozenset({ON_DENY_RETURN, ON_DENY_RAISE})
 DEFAULT_ACTIONS_FILENAME = "governance-actions.jsonl"
 
 
+class UnmanagedToolSurfaceError(RuntimeError):
+    """Raised when enforce mode would send an unmanaged tool to a model."""
+
+    def __init__(self, tool_names: list[str] | tuple[str, ...]) -> None:
+        self.tool_names = tuple(str(name) for name in tool_names)
+        super().__init__(
+            "Model request contains unmanaged tools: " + ", ".join(self.tool_names)
+        )
+
+
 @dataclass(frozen=True)
 class _ActiveTrace:
     run_id: str
@@ -68,6 +83,11 @@ class _ActiveTrace:
 
 _ACTIVE_TRACE: ContextVar[_ActiveTrace | None] = ContextVar("ai_governance_active_trace", default=None)
 _ACTIVE_APPROVAL: ContextVar[Any] = ContextVar("ai_governance_active_approval", default=None)
+
+
+def _manual_action_stub() -> None:
+    """Signature target used by the lower-level manual action context."""
+    return None
 
 
 @dataclass(frozen=True)
@@ -107,6 +127,7 @@ class _ActionContext:
     execution_status: str
     would_have_blocked: bool
     records: bool
+    approval_verified: bool = False
     event_ids: list[str] = dataclass_field(default_factory=list)
 
 
@@ -135,6 +156,8 @@ class GovernanceClient:
         remote_decisions: bool | None = None,
         decision_opener: Callable[..., Any] | None = None,
         respect_remote_mode: bool = True,
+        block_unmanaged_tools: bool = True,
+        approval_secret: str | bytes | None = None,
     ) -> None:
         """``decision_opener`` overrides the HTTP opener for both the decision
         endpoint and the action-record endpoint. It exists for testing."""
@@ -171,6 +194,10 @@ class GovernanceClient:
         # for both enforcement HTTP calls.
         self._http_opener = decision_opener
         self.blocked_actions = 0
+        self.block_unmanaged_tools = bool(block_unmanaged_tools)
+        self.approval_signer = ApprovalSigner(approval_secret) if approval_secret is not None else None
+        self._registered_tools: set[str] = set()
+        self._instrumented_tools: set[str] = set()
 
         if remote_decisions is None:
             remote_decisions = bool(api_base)
@@ -292,6 +319,79 @@ class GovernanceClient:
             logger.warning("governance client emit failed", exc_info=True)
             return None
 
+    def tool_surface_metadata(self, surface: dict[str, Any]) -> dict[str, Any]:
+        """Annotate model-offered tools with local governance coverage.
+
+        Only tool names and statuses are returned. This lets model adapters
+        expose a policy gap when a model receives a tool that is not decorated
+        or successfully instrumented, without persisting its schema.
+        """
+        names = [str(name) for name in surface.get("names", [])]
+        config: dict[str, Any] | None = getattr(self, "_manifest", None)
+        declared: set[str] = set()
+        if config is not None:
+            declared = {
+                str(cap.get("name"))
+                for cap in config.get("capabilities", [])
+                if cap.get("status") not in {"false_positive", "not_a_capability"}
+            }
+
+        statuses: dict[str, str] = {}
+        for name in names:
+            if name in self._registered_tools or name in self._instrumented_tools:
+                statuses[name] = "governed"
+            elif name in declared:
+                statuses[name] = "declared_not_wrapped"
+            else:
+                statuses[name] = "unmanaged"
+        uncovered = sorted(name for name, status in statuses.items() if status != "governed")
+        return {
+            **surface,
+            "coverage_status": "complete" if not uncovered else "incomplete",
+            "uncovered": uncovered,
+            "statuses": statuses,
+        }
+
+    def check_tool_surface(
+        self,
+        surface: dict[str, Any],
+        *,
+        run_id: Any,
+        parent_run_id: Any | None,
+        session_id: str | None,
+        user_id_hash: str | None,
+        operation: str,
+        provider: str,
+        model_name: str | None,
+    ) -> dict[str, Any]:
+        """Record and optionally fail closed on unmanaged model tools."""
+        metadata = self.tool_surface_metadata(surface)
+        if (
+            self.block_unmanaged_tools
+            and self.enforcement_mode == MODE_ENFORCE
+            and metadata["uncovered"]
+        ):
+            self.emit(
+                event_type="llm_error",
+                run_id=run_id,
+                parent_run_id=parent_run_id,
+                status="error",
+                component_kind="chat_model",
+                component_name=operation,
+                duration_ms=self.tracker.duration(run_id),
+                session_id=session_id,
+                user_id_hash=user_id_hash,
+                model={"provider": provider, "name": model_name},
+                attributes={
+                    "operation": operation,
+                    "policy_gap": "unmanaged_model_tool",
+                    "tool_surface": metadata,
+                },
+                outcome={"error_type": "UnmanagedToolSurfaceError"},
+            )
+            raise UnmanagedToolSurfaceError(metadata["uncovered"])
+        return metadata
+
     # ------------------------------------------------------------------
     # Pre-execution enforcement
     # ------------------------------------------------------------------
@@ -299,6 +399,81 @@ class GovernanceClient:
     def approval(self, approval: Any) -> "ApprovalContext":
         """Attach a trusted approval to every governed call in this block."""
         return ApprovalContext(approval)
+
+    def issue_approval(
+        self,
+        *,
+        name: str,
+        arguments: dict[str, Any],
+        action_type: str | None = None,
+        expires_in: int = 300,
+        approver_id: str | None = None,
+    ) -> str:
+        """Issue a short-lived approval bound to one capability and call.
+
+        The signing secret must remain server-side. This is intended for a
+        trusted approval endpoint after a human or an upstream policy service
+        has approved the pending action. The token contains only hashes and
+        metadata, never the raw arguments.
+        """
+        if self.approval_signer is None:
+            raise RuntimeError(
+                "issue_approval() requires GovernanceClient(approval_secret=...) "
+                "or AGENT7_APPROVAL_SECRET"
+            )
+        return self.approval_signer.issue(
+            system_id=self.system_id,
+            capability_name=name,
+            arguments_hash=self.approval_signer.argument_hash(arguments),
+            action_type=action_type,
+            expires_in=expires_in,
+            approver_id=approver_id,
+        )
+
+    def action(
+        self,
+        *,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        action_type: str = "unknown",
+        approval_required: bool | None = None,
+        data_classes: list[str] | tuple[str, ...] | None = None,
+        external_side_effect: bool | None = None,
+        reversible: bool | None = None,
+        target: str | None = None,
+        session_id: str | None = None,
+        capability_id: str | None = None,
+        capability_status: str | None = None,
+        module_path: str | None = None,
+        enforcement_mode: str | None = None,
+        on_deny: str | None = None,
+    ) -> "ManualActionContext":
+        """Govern a call that cannot be decorated, such as a third-party API.
+
+        The context performs authorization before entering the body and emits
+        the same tool start/end/error evidence as ``@gov.tool``. A blocked
+        action raises ``Agent7Blocked`` because a context manager cannot safely
+        skip its body. Call ``complete(result)`` when the external operation
+        returns; leaving the block without it records a successful operation
+        with a null result summary.
+        """
+        return ManualActionContext(
+            client=self,
+            name=name,
+            arguments=arguments or {},
+            action_type=action_type,
+            approval_required=approval_required,
+            data_classes=data_classes,
+            external_side_effect=external_side_effect,
+            reversible=reversible,
+            target=target,
+            session_id=session_id,
+            capability_id=capability_id,
+            capability_status=capability_status,
+            module_path=module_path,
+            enforcement_mode=enforcement_mode,
+            on_deny=on_deny,
+        )
 
     def _get_recorder(self) -> ActionRecorder:
         """Build the action recorder lazily, so observe mode creates no file."""
@@ -349,16 +524,40 @@ class GovernanceClient:
         the mode -- it is unreachable, older, or has no override -- in which case
         this process's configured mode stands.
         """
+        effective_approval = self._approval_for_request(request, approval, raw_arguments)
         local = authorize_action_local(
-            request, self.policy, raw_arguments=raw_arguments, approval=approval
+            request, self.policy, raw_arguments=raw_arguments, approval=effective_approval
         )
         if self.decision_client is None:
             return local, None
         remote, remote_mode = self.decision_client.evaluate_with_mode(request)
         if remote is None:
             return local, remote_mode
-        remote = self._apply_local_approval(remote, request, approval)
+        remote = self._apply_local_approval(remote, request, effective_approval)
         return self._most_restrictive(local, remote), remote_mode
+
+    def _approval_for_request(
+        self,
+        request: ActionRequest,
+        approval: Any,
+        raw_arguments: dict[str, Any] | None = None,
+    ) -> Any:
+        """Convert a valid signed token into an internal approval marker."""
+        if isinstance(approval, str):
+            arguments_hash = (
+                self.approval_signer.argument_hash(raw_arguments)
+                if self.approval_signer is not None and raw_arguments is not None
+                else None
+            )
+            if verify_approval_token(
+                request,
+                approval,
+                signer=self.approval_signer,
+                arguments_hash=arguments_hash,
+            ):
+                return {"verified": True}
+            return None
+        return approval
 
     @staticmethod
     def _most_restrictive(local: Decision, remote: Decision) -> Decision:
@@ -390,7 +589,13 @@ class GovernanceClient:
         )
 
     def _begin_action(
-        self, spec: _ToolSpec, func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
+        self,
+        spec: _ToolSpec,
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *,
+        raw_arguments_override: dict[str, Any] | None = None,
     ) -> _ActionContext:
         """Build the request, decide, and resolve what the wrapper should do."""
         run_id = str(uuid.uuid4())
@@ -400,7 +605,11 @@ class GovernanceClient:
         user_id_hash = context["user_id_hash"]
         self.tracker.start(run_id, spec.tool_name)
 
-        raw_arguments = self._raw_call_arguments(func, args, kwargs)
+        raw_arguments = (
+            dict(raw_arguments_override)
+            if raw_arguments_override is not None
+            else self._raw_call_arguments(func, args, kwargs)
+        )
         safe_args = self._privacy_safe_value(sanitize(dict(raw_arguments)))
         mode = normalize_mode(spec.enforcement_mode or self.enforcement_mode)
 
@@ -433,7 +642,10 @@ class GovernanceClient:
         except Exception:
             logger.warning("governance authorization failed; falling back to local", exc_info=True)
             decision = authorize_action_local(
-                request, self.policy, raw_arguments=raw_arguments, approval=approval
+                request,
+                self.policy,
+                raw_arguments=raw_arguments,
+                approval=self._approval_for_request(request, approval, raw_arguments),
             )
 
         # The request carries the mode this process asked for; the mode actually
@@ -462,6 +674,16 @@ class GovernanceClient:
             # Default observe mode records nothing: no decision events, no
             # action-record file. Existing evidence output stays byte-identical.
             records=self.record_decisions or effective_mode != MODE_OBSERVE,
+            approval_verified=verify_approval_token(
+                request,
+                approval,
+                signer=self.approval_signer,
+                arguments_hash=(
+                    self.approval_signer.argument_hash(raw_arguments)
+                    if self.approval_signer is not None
+                    else None
+                ),
+            ),
         )
 
     def _decision_block(self, ctx: _ActionContext) -> dict[str, Any]:
@@ -503,7 +725,7 @@ class GovernanceClient:
             data={"classifications": list(ctx.spec.data_classes), "sources": [], "destinations": []},
             approval={
                 "required": ctx.decision.approval_required,
-                "granted": None,
+                "granted": ctx.approval_verified,
                 "policy_id": ctx.decision.policy_version_id,
             },
             decision=self._decision_block(ctx),
@@ -531,7 +753,11 @@ class GovernanceClient:
                 "reversible": ctx.spec.reversible,
             },
             data={"classifications": list(ctx.spec.data_classes), "sources": [], "destinations": []},
-            approval={"required": ctx.spec.approval_required, "granted": None, "policy_id": None},
+            approval={
+                "required": ctx.spec.approval_required,
+                "granted": ctx.approval_verified,
+                "policy_id": None,
+            },
             decision=self._decision_block(ctx),
         )
         self._collect_event_id(ctx, event)
@@ -601,7 +827,9 @@ class GovernanceClient:
             user_id_hash=ctx.user_id_hash,
             attributes={
                 "result_hash": fingerprint(sanitize(result)),
-                "result_summary": self._privacy_safe_value(sanitize(result)),
+                "result_summary": self._privacy_safe_value(
+                    sanitize(result), strict_result=True
+                ),
             },
         )
         self._collect_event_id(ctx, event)
@@ -678,6 +906,7 @@ class GovernanceClient:
                 enforcement_mode=enforcement_mode,
                 on_deny=on_deny,
             )
+            self._registered_tools.add(spec.tool_name)
 
             if inspect.iscoroutinefunction(func):
 
@@ -727,6 +956,127 @@ class GovernanceClient:
 
         return decorator
 
+    def wrap_tools(
+        self,
+        tools: Mapping[str, Any],
+        *,
+        action_types: Mapping[str, str] | None = None,
+        function_attribute: str = "fn",
+        strict: bool | None = None,
+    ) -> dict[str, Any]:
+        """Return a governed copy of a tool registry.
+
+        ``tools`` may map names to plain callables or to tool objects exposing
+        a callable attribute such as ``fn``. Tool objects are copied with their
+        existing metadata preserved; only the executable function is replaced
+        by an Agent7 wrapper.
+
+        When this client has a policy and enforcement is active, the default is
+        strict: every supplied tool must have a matching capability policy.
+        Set ``strict=False`` for a staged rollout. The existing ``tool``
+        decorator remains the lower-level API for one-off functions.
+        """
+        if not isinstance(tools, Mapping):
+            raise TypeError("tools must be a mapping of names to callables or tool objects")
+        if not function_attribute:
+            raise ValueError("function_attribute must not be empty")
+
+        registry = dict(tools)
+        policy = self.policy
+        strict_mode = (
+            self.enforcement_mode != MODE_OBSERVE and self.block_unmanaged_tools
+            if strict is None
+            else bool(strict)
+        )
+        action_types = action_types or {}
+
+        capabilities = {
+            name: capability
+            for name, capability in (policy.capabilities.items() if policy else [])
+            if capability.name == name
+        }
+        unmanaged = [
+            name for name in registry if policy is not None and name not in capabilities
+        ]
+        if strict_mode and unmanaged:
+            raise UnmanagedToolSurfaceError(sorted(unmanaged))
+
+        from ai_governance.manifest import WRAPPED_MARKER
+
+        wrapped_registry: dict[str, Any] = {}
+        for name, tool_value in registry.items():
+            tool_name = str(name)
+            original = (
+                tool_value
+                if callable(tool_value)
+                else getattr(tool_value, function_attribute, None)
+            )
+            if not callable(original):
+                raise TypeError(
+                    f"tool '{tool_name}' must be callable or expose a callable "
+                    f"'.{function_attribute}' attribute"
+                )
+
+            capability = capabilities.get(tool_name)
+            action_type = action_types.get(tool_name) or (
+                capability.action_type if capability is not None else None
+            ) or "unknown"
+            if getattr(original, WRAPPED_MARKER, False):
+                wrapped = original
+            else:
+                wrapped = self.tool(
+                    name=tool_name,
+                    action_type=action_type,
+                    approval_required=(
+                        capability.approval_required if capability is not None else None
+                    ),
+                    data_classes=(
+                        capability.data_classes if capability is not None else None
+                    ),
+                    external_side_effect=(
+                        capability.external_side_effect if capability is not None else None
+                    ),
+                    capability_id=(
+                        capability.capability_id if capability is not None else None
+                    ),
+                    capability_status=(
+                        capability.status if capability is not None else None
+                    ),
+                    module_path=(
+                        capability.module_path if capability is not None else None
+                    ),
+                )(original)
+                setattr(wrapped, WRAPPED_MARKER, True)
+            self._instrumented_tools.add(tool_name)
+
+            if callable(tool_value):
+                wrapped_registry[tool_name] = wrapped
+            elif isinstance(tool_value, Mapping):
+                copied = dict(tool_value)
+                copied[function_attribute] = wrapped
+                wrapped_registry[tool_name] = copied
+            elif is_dataclass(tool_value):
+                try:
+                    wrapped_registry[tool_name] = dataclass_replace(
+                        tool_value, **{function_attribute: wrapped}
+                    )
+                except TypeError as exc:
+                    raise TypeError(
+                        f"tool '{tool_name}' cannot replace '.{function_attribute}' "
+                        "on its dataclass"
+                    ) from exc
+            else:
+                copied = copy.copy(tool_value)
+                try:
+                    setattr(copied, function_attribute, wrapped)
+                except Exception as exc:
+                    raise TypeError(
+                        f"tool '{tool_name}' cannot set '.{function_attribute}'"
+                    ) from exc
+                wrapped_registry[tool_name] = copied
+
+        return wrapped_registry
+
     @staticmethod
     def _raw_call_arguments(
         func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
@@ -755,8 +1105,10 @@ class GovernanceClient:
             return sanitize({"args": args, "kwargs": kwargs})
 
     @staticmethod
-    def _privacy_safe_value(value: Any) -> Any:
-        return "<redacted-raw-text-probe>" if raw_text_problems(value) else value
+    def _privacy_safe_value(value: Any, *, strict_result: bool = False) -> Any:
+        if raw_text_problems(value):
+            return "<redacted-raw-text-probe>"
+        return privacy_safe_summary(value, redact_unknown_fields=strict_result)
 
     # ------------------------------------------------------------------
     # Manifest-based instrumentation
@@ -777,6 +1129,7 @@ class GovernanceClient:
         remote_decisions: bool | None = None,
         decision_opener: Callable[..., Any] | None = None,
         respect_remote_mode: bool | None = None,
+        approval_secret: str | bytes | None = None,
     ) -> "GovernanceClient":
         """Create a :class:`GovernanceClient` from a ``governance.yaml`` manifest.
 
@@ -820,6 +1173,12 @@ class GovernanceClient:
                 if respect_remote_mode is not None
                 else config.get("respect_remote_mode", True)
             ),
+            block_unmanaged_tools=bool(config.get("block_unmanaged_tools", True)),
+            approval_secret=(
+                approval_secret
+                if approval_secret is not None
+                else os.environ.get("AGENT7_APPROVAL_SECRET")
+            ),
         )
         client._manifest = config  # type: ignore[attr-defined]
         return client
@@ -832,8 +1191,12 @@ class GovernanceClient:
             [{"name": "refund_execute", "module_path": "...", "status": "wrapped"}, ...]
 
         Only capabilities with status ``approved``, ``approved_for_acap``,
-        or ``edited`` are instrumented.  Others are skipped.  Import or
-        attribute-resolution failures are reported but never raise.
+        or ``edited`` are instrumented.  Others are skipped. Import or
+        attribute-resolution failures are reported in the returned list. In an
+        enforcing mode they also raise after all capabilities have been
+        inspected, because continuing with an unwrapped approved tool would
+        create a silent safety gap. Observe mode keeps non-fatal reporting for
+        discovery and rollout.
         """
         from ai_governance.manifest import (
             WRAPPED_MARKER,
@@ -906,6 +1269,7 @@ class GovernanceClient:
             # Prevent double-wrapping
             if getattr(original_func, WRAPPED_MARKER, False):
                 entry["status"] = STATUS_ALREADY_WRAPPED
+                self._instrumented_tools.add(cap_name)
                 results.append(entry)
                 continue
 
@@ -924,10 +1288,29 @@ class GovernanceClient:
             wrapped = decorator(original_func)
             setattr(wrapped, WRAPPED_MARKER, True)
             replace_function(module_obj, attr_name, wrapped)
+            self._instrumented_tools.add(cap_name)
             entry["status"] = (
                 STATUS_WRAPPED_FOR_ENFORCEMENT if wrap_for_enforcement else STATUS_WRAPPED
             )
             results.append(entry)
+
+        failures = [
+            item for item in results
+            if item.get("status") in {
+                STATUS_FAILED_IMPORT,
+                STATUS_MISSING_ATTRIBUTE,
+                STATUS_UNSUPPORTED_TARGET,
+            }
+        ]
+        if enforcing and failures:
+            details = ", ".join(
+                f"{item['name']} ({item['status']})" for item in failures
+            )
+            raise RuntimeError(
+                "Governance startup aborted: one or more capabilities could not "
+                f"be instrumented in {self.enforcement_mode} mode: {details}. "
+                "Fix the module_path/target or use observe mode while reviewing."
+            )
 
         return results
 
@@ -951,6 +1334,108 @@ class ApprovalContext:
         if self._token is not None:
             _ACTIVE_APPROVAL.reset(self._token)
             self._token = None
+        return False
+
+
+class ManualActionContext:
+    """Context manager for governing an operation that cannot be decorated."""
+
+    def __init__(
+        self,
+        *,
+        client: GovernanceClient,
+        name: str,
+        arguments: dict[str, Any],
+        action_type: str,
+        approval_required: bool | None,
+        data_classes: list[str] | tuple[str, ...] | None,
+        external_side_effect: bool | None,
+        reversible: bool | None,
+        target: str | None,
+        session_id: str | None,
+        capability_id: str | None,
+        capability_status: str | None,
+        module_path: str | None,
+        enforcement_mode: str | None,
+        on_deny: str | None,
+    ) -> None:
+        self.client = client
+        self.arguments = dict(arguments)
+        self._spec = _ToolSpec(
+            tool_name=name,
+            action_type=action_type,
+            approval_required=approval_required,
+            data_classes=tuple(data_classes or ()),
+            external_side_effect=external_side_effect,
+            reversible=reversible,
+            target=target,
+            session_id=session_id,
+            capability_id=capability_id,
+            capability_status=capability_status,
+            module_path=module_path,
+            enforcement_mode=enforcement_mode,
+            on_deny=on_deny,
+        )
+        self._ctx: _ActionContext | None = None
+        self._completed = False
+
+    @property
+    def decision(self) -> Decision | None:
+        return self._ctx.decision if self._ctx is not None else None
+
+    @property
+    def request(self) -> ActionRequest | None:
+        return self._ctx.request if self._ctx is not None else None
+
+    @property
+    def allowed(self) -> bool:
+        return bool(self._ctx is not None and self._ctx.should_execute)
+
+    def __enter__(self) -> "ManualActionContext":
+        self._ctx = self.client._begin_action(
+            self._spec,
+            _manual_action_stub,
+            (),
+            {},
+            raw_arguments_override=self.arguments,
+        )
+        if not self._ctx.should_execute:
+            self.client._blocked(self._ctx)
+            # A context manager cannot return a blocked value and still prevent
+            # its body from running, so always fail closed here.
+            raise Agent7Blocked(self._ctx.decision)
+        self.client._start_execution(self._ctx)
+        return self
+
+    def complete(self, result: Any = None) -> Any:
+        """Record a successful external operation and return its result."""
+        if self._ctx is None:
+            raise RuntimeError("manual action has not entered")
+        if not self._completed:
+            self.client._finish_success(self._ctx, result)
+            self._completed = True
+        return result
+
+    def fail(self, exc: BaseException) -> None:
+        """Record a failed external operation without raising it."""
+        if self._ctx is None:
+            raise RuntimeError("manual action has not entered")
+        if not self._completed:
+            self.client._finish_error(self._ctx, exc)
+            self._completed = True
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: Any,
+    ) -> bool:
+        if self._ctx is not None and not self._completed:
+            if exc is None:
+                self.client._finish_success(self._ctx, None)
+            else:
+                self.client._finish_error(self._ctx, exc)
+            self._completed = True
         return False
 
 

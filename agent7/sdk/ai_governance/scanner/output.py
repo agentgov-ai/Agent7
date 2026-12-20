@@ -16,6 +16,7 @@ def format_discovery(
     files_scanned: int,
     functions_seen: int,
     ignored_helpers_count: int,
+    agent_tools: list[dict[str, Any]] | None = None,
     root_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build the top-level governance-discovery dict."""
@@ -25,6 +26,7 @@ def format_discovery(
         candidates=candidates,
         model_surface=model_surface,
         ignored_helpers_count=ignored_helpers_count,
+        agent_tools=agent_tools,
     )
 
     result: dict[str, Any] = {
@@ -35,6 +37,7 @@ def format_discovery(
         "scan_summary": summary,
         "candidates": candidates,
         "model_surface": model_surface,
+        "agent_tools": agent_tools or [],
     }
 
     if root_path is not None:

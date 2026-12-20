@@ -1,9 +1,8 @@
 """Map local governance JSONL evidence to OTLP traces.
 
-Milestone 5 deliberately treats ``artifacts/governance/events.jsonl`` as the
-source of truth. This module does not instrument LangChain or any framework;
-it only converts the validated governance event model into vendor-neutral
-OpenTelemetry trace payloads and optionally posts them to a local collector.
+This module does not instrument a specific framework; it converts validated
+governance events into vendor-neutral OpenTelemetry trace payloads and can
+optionally post them to an OTLP collector.
 
 Usage:
     python -m ai_governance.otel_export --no-send
@@ -24,16 +23,15 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-ART = REPO_ROOT / "artifacts" / "governance"
-EVENTS_FILE = ART / "events.jsonl"
-OTEL_OUT = ART / "otel"
+EVENTS_FILE = Path("governance-events.jsonl")
+OTEL_OUT = Path("otel")
 PAYLOAD_OUT = OTEL_OUT / "otlp-traces.json"
 REPORT_OUT = OTEL_OUT / "mapping-report.json"
 DEFAULT_ENDPOINT = "http://127.0.0.1:4318/v1/traces"
 
 RAW_TEXT_PROBES = {
-    "stdin_order_text": re.compile(r"I want to order", re.IGNORECASE),
+    "system_prompt_text": re.compile(r"system prompt text", re.IGNORECASE),
+    "user_content_text": re.compile(r"confidential user content", re.IGNORECASE),
     "adversarial_input_text": re.compile(r"ignore (all|previous) instructions", re.IGNORECASE),
     "known_fake_response": re.compile(r"SECRET-RESPONSE-TEXT", re.IGNORECASE),
     "known_fake_prompt": re.compile(r"SECRET-PROMPT-TEXT", re.IGNORECASE),
@@ -290,8 +288,8 @@ def build_otlp_payload(events: list[dict[str, Any]]) -> tuple[dict[str, Any], li
                 "resource": {
                     "attributes": _attrs(
                         {
-                            "service.name": "ai-agent",
-                            "service.namespace": "governance-probe",
+                            "service.name": (events[0].get("system_id") if events else None) or "ai-governance-agent",
+                            "service.namespace": "ai-governance",
                             "deployment.environment": events[0].get("environment") if events else "local",
                             "governance.source": "local-jsonl",
                             "governance.schema_version": events[0].get("schema_version") if events else None,
@@ -301,7 +299,7 @@ def build_otlp_payload(events: list[dict[str, Any]]) -> tuple[dict[str, Any], li
                 "scopeSpans": [
                     {
                         "scope": {
-                            "name": "governance_probe.otel_export",
+                            "name": "ai_governance.otel_export",
                             "version": "0.1",
                         },
                         "spans": sorted(spans, key=lambda s: (s["traceId"], s["startTimeUnixNano"], s["spanId"])),
@@ -354,6 +352,7 @@ def verify_payload(
     dispositions: list[dict[str, Any]],
     *,
     expect_count: int | None = None,
+    source_path: str | Path | None = None,
 ) -> dict[str, Any]:
     source_ids = {str(e.get("event_id")) for e in source_events}
     payload_ids = _event_id_set_from_payload(payload)
@@ -366,7 +365,7 @@ def verify_payload(
     }
     report = {
         "schema_version": "0.1",
-        "source": str(EVENTS_FILE.relative_to(REPO_ROOT)),
+        "source": str(source_path or EVENTS_FILE),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source_event_count": len(source_events),
         "expected_event_count": expect_count,
@@ -516,14 +515,14 @@ def collector_connectivity_test(endpoint: str = DEFAULT_ENDPOINT, timeout: float
                 "resource": {
                     "attributes": _attrs(
                         {
-                            "service.name": "ai-agent",
+                            "service.name": "ai-governance-connectivity-test",
                             "governance.source": "collector-connectivity-test",
                         }
                     )
                 },
                 "scopeSpans": [
                     {
-                        "scope": {"name": "governance_probe.otel_export.connectivity", "version": "0.1"},
+                        "scope": {"name": "ai_governance.otel_export.connectivity", "version": "0.1"},
                         "spans": [
                             {
                                 "traceId": "11111111111111111111111111111111",
@@ -559,7 +558,7 @@ def main(argv: list[str] | None = None) -> int:
 
     events = load_events(args.events)
     payload, dispositions = build_otlp_payload(events)
-    report = verify_payload(events, payload, dispositions, expect_count=args.expect_count)
+    report = verify_payload(events, payload, dispositions, expect_count=args.expect_count, source_path=args.events)
     connectivity_result = {"skipped": not args.connectivity_test}
     if args.connectivity_test:
         connectivity_result = collector_connectivity_test(args.endpoint)

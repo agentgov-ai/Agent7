@@ -1,0 +1,11 @@
+system_id: fixture-agent
+enforcement_mode: enforce
+capabilities:
+  - name: list_applications
+    module_path: fixture_agent.tools.list_applications
+    status: approved
+    action_type: read
+  - name: delete_application
+    module_path: fixture_agent.tools.delete_application
+    status: denied
+    action_type: delete
