@@ -8,7 +8,7 @@ Make agent capabilities visible, apply explicit policy, and keep a privacy-safe 
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Apache-2.0 License](https://img.shields.io/badge/license-Apache--2.0-22C55E)](agent7/sdk/LICENSE)
-[![TestPyPI](https://img.shields.io/badge/TestPyPI-0.1.2-0A7BBB?logo=pypi&logoColor=white)](https://test.pypi.org/project/agent-governance-sdk/0.1.2/)
+[![PyPI](https://img.shields.io/pypi/v/agent-governance-sdk?logo=pypi&logoColor=white)](https://pypi.org/project/agent-governance-sdk/)
 [![Typed](https://img.shields.io/badge/typing-typed-8B5CF6)](agent7/sdk/ai_governance/py.typed)
 
 </div>
@@ -60,13 +60,10 @@ The reusable library is published as `agent-governance-sdk` and imported as `ai_
 
 ### Install
 
-The current release is available on TestPyPI while the first public PyPI release is being finalized:
+The current release is available on PyPI:
 
 ```powershell
-python -m pip install `
-  --index-url https://test.pypi.org/simple/ `
-  --no-deps `
-  agent-governance-sdk==0.1.1
+python -m pip install agent-governance-sdk==0.1.2
 ```
 
 Optional integrations are installed explicitly:
