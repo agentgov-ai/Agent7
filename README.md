@@ -7,8 +7,8 @@
 Make agent capabilities visible, apply explicit policy, and keep a privacy-safe record of what happened.
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![MIT License](https://img.shields.io/badge/license-MIT-22C55E)](agent7/sdk/LICENSE)
-[![TestPyPI](https://img.shields.io/badge/TestPyPI-0.1.1-0A7BBB?logo=pypi&logoColor=white)](https://test.pypi.org/project/agent-governance-sdk/0.1.1/)
+[![Apache-2.0 License](https://img.shields.io/badge/license-Apache--2.0-22C55E)](agent7/sdk/LICENSE)
+[![TestPyPI](https://img.shields.io/badge/TestPyPI-0.1.2-0A7BBB?logo=pypi&logoColor=white)](https://test.pypi.org/project/agent-governance-sdk/0.1.2/)
 [![Typed](https://img.shields.io/badge/typing-typed-8B5CF6)](agent7/sdk/ai_governance/py.typed)
 
 </div>
@@ -175,7 +175,7 @@ Then open `http://127.0.0.1:8077/ui/` for the operator dashboard or `http://127.
 
 ## License
 
-Agent7 is released under the [MIT License](agent7/sdk/LICENSE).
+Agent7 is released under the [Apache License 2.0](agent7/sdk/LICENSE).
 
 <div align="center">
 
